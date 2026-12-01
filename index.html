@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="description"
+      content="ISRO Disaster Management Support Programme (DMSP) Agentic AI Disaster Assessment & Response System with 3D WebGL terrain, <=10m georeferencing, multi-agent routing, and Leaflet 2D fallback."
+    />
+    <title>ISRO DMSP | Agentic AI Disaster Assessment &amp; Response</title>
+    <link rel="stylesheet" href="./vendor/leaflet/leaflet.css" />
+    <link rel="stylesheet" href="./styles/main.css" />
+  </head>
+  <body>
+    <a href="#main-viewport" class="skip-link">Skip to 3D Disaster Viewport</a>
+
+    <header class="top-header" role="banner">
+      <div class="brand-block">
+        <span class="brand-badge" aria-label="ISRO DMSP System">ISRO-DMSP</span>
+        <div>
+          <h1 class="brand-title">Agentic AI Disaster Assessment &amp; Response</h1>
+          <p class="brand-sub" id="sector-subtitle">EOS-04 SAR + Cartosat-3 EO + Edge UAV Telemetry</p>
+        </div>
+      </div>
+
+      <div class="header-controls">
+        <label for="scenario-select" class="sr-only">Select Disaster Scenario</label>
+        <select id="scenario-select" class="ui-select" aria-label="Select Disaster Scenario">
+          <option value="assam-brahmaputra">Assam Brahmaputra Flood</option>
+          <option value="wayanad-landslide">Wayanad Flash Flood &amp; Landslide</option>
+          <option value="chennai-adyar">Chennai Adyar Urban Flood</option>
+        </select>
+
+        <div class="telemetry-strip" role="status" aria-live="polite">
+          <span class="pill pill-pass" id="pill-error">RMSE 3.1m &le;10m</span>
+          <span class="pill pill-info" id="pill-fps">60 FPS</span>
+          <span class="pill" id="pill-mode">3D WEBGL</span>
+        </div>
+
+        <button type="button" class="btn btn-primary" id="btn-export-modal" aria-label="Open Export Engine">
+          Export GeoJSON / CSV
+        </button>
+        <button type="button" class="btn" id="btn-help-modal" aria-label="Keyboard Shortcuts and System Guide">
+          ? Guide
+        </button>
+      </div>
+    </header>
+
+    <nav class="mobile-nav-bar" aria-label="Mobile Panel Switcher">
+      <button type="button" class="btn" data-mobile-panel="viewport" aria-pressed="true">3D Map</button>
+      <button type="button" class="btn" data-mobile-panel="controls" aria-pressed="false">Layers &amp; Calib</button>
+      <button type="button" class="btn" data-mobile-panel="agents" aria-pressed="false">Agents &amp; Plan</button>
+    </nav>
+
+    <div class="workspace-grid">
+      <!-- LEFT DOCK: DATA INGESTION, LAYERS, CALIBRATION & STABILITY -->
+      <aside class="dock-pane" id="pane-controls" aria-label="Ingestion Layers and System Controls" data-mobile-hidden="true">
+        <div class="pane-scroll">
+          <section class="section-card" aria-labelledby="sec-layers-heading">
+            <h2 class="section-title" id="sec-layers-heading">Multimodal Layers</h2>
+            <div class="toggle-list">
+              <label class="toggle-item">
+                <span>Cartosat-3 EO Optical</span>
+                <input type="checkbox" data-layer="optical" checked />
+              </label>
+              <label class="toggle-item">
+                <span>EOS-04 C-Band SAR Mask</span>
+                <input type="checkbox" data-layer="sar" checked />
+              </label>
+              <label class="toggle-item">
+                <span>Resourcesat-2A Hyperspectral</span>
+                <input type="checkbox" data-layer="hyperspectral" />
+              </label>
+              <label class="toggle-item">
+                <span>3D Flood Depth Contours</span>
+                <input type="checkbox" data-layer="floodContours" checked />
+              </label>
+              <label class="toggle-item">
+                <span>UAV Flight Path &amp; Frustum</span>
+                <input type="checkbox" data-layer="uavPath" checked />
+              </label>
+              <label class="toggle-item">
+                <span>Stranded Density Heatmap</span>
+                <input type="checkbox" data-layer="heatmap" checked />
+              </label>
+              <label class="toggle-item">
+                <span>Priority Rescue Corridors</span>
+                <input type="checkbox" data-layer="rescueCorridors" checked />
+              </label>
+              <label class="toggle-item">
+                <span>Critical GIS Facilities</span>
+                <input type="checkbox" data-layer="gisFacilities" checked />
+              </label>
+            </div>
+          </section>
+
+          <section class="section-card" aria-labelledby="sec-calib-heading">
+            <h2 class="section-title" id="sec-calib-heading">Georeferencing &amp; Surge</h2>
+            <div class="control-group">
+              <label class="control-label" for="slider-flood">
+                <span>Flood Surge Delta</span>
+                <strong class="mono" id="val-flood">+1.6 m</strong>
+              </label>
+              <input id="slider-flood" type="range" min="0" max="4.0" step="0.1" value="1.6" />
+            </div>
+
+            <div class="control-group">
+              <label class="control-label" for="slider-conf">
+                <span>Detection Confidence</span>
+                <strong class="mono" id="val-conf">62%</strong>
+              </label>
+              <input id="slider-conf" type="range" min="0.45" max="0.90" step="0.05" value="0.62" />
+            </div>
+
+            <label class="toggle-item" style="margin-top: 6px;">
+              <span>Bundle Opt (Error &le; 10m)</span>
+              <input type="checkbox" id="chk-bundle" checked />
+            </label>
+
+            <div class="control-group" style="margin-top: 8px; margin-bottom: 0;">
+              <label class="control-label" for="select-profile">
+                <span>Render Profile (DRS)</span>
+              </label>
+              <select id="select-profile" class="ui-select">
+                <option value="auto">Auto-Detect (Desktop / Mobile)</option>
+                <option value="desktop">Desktop Ultra (60 FPS)</option>
+                <option value="mobile">Mobile DRS (30+ FPS)</option>
+              </select>
+            </div>
+          </section>
+
+          <section class="section-card" aria-labelledby="sec-stability-heading">
+            <h2 class="section-title" id="sec-stability-heading">Stability &amp; Edge Cache</h2>
+            <div style="display: flex; flex-direction: column; gap: 6px;">
+              <button type="button" class="btn" id="btn-toggle-2d">Switch to 2D Leaflet Fallback</button>
+              <button type="button" class="btn btn-danger" id="btn-sim-webgl-loss">Simulate WebGL Context Loss</button>
+              <button type="button" class="btn" id="btn-import-telemetry">Import Validated GeoJSON</button>
+              <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px;">
+                <button type="button" class="btn btn-sm" id="btn-cache-save">Save IndexedDB</button>
+                <button type="button" class="btn btn-sm" id="btn-cache-load">Restore Cache</button>
+              </div>
+              <p class="muted mono" id="cache-status" style="margin: 2px 0 0;">IndexedDB: Ready</p>
+            </div>
+          </section>
+        </div>
+      </aside>
+
+      <!-- CENTER STAGE: 3D WEBGL / 2D FALLBACK VIEWPORT + UAV PIP + TIMELINE -->
+      <main class="center-stage" id="main-viewport" tabindex="-1" data-mobile-hidden="false">
+        <div class="viewport-card">
+          <div id="viewport-host" class="viewport-host" role="region" aria-label="Interactive 3D Disaster Terrain Map"></div>
+
+          <div class="viewport-overlay-top">
+            <div class="hud-box" id="uav-telemetry-hud" aria-live="off">
+              GNSS 26.6524°N, 93.1712°E | AGL 118m | PITCH -52°
+            </div>
+            <button type="button" class="btn btn-sm" id="btn-reset-cam" aria-label="Reset 3D Camera">
+              Reset View (R)
+            </button>
+          </div>
+
+          <aside class="uav-pip-card" aria-label="UAV Live Inference Feed">
+            <div class="uav-pip-header">
+              <span>UAV LIVE STREAM + TENSORRT</span>
+              <span id="pip-frame-badge">FRM #108</span>
+            </div>
+            <canvas id="uav-feed-canvas" class="uav-canvas" width="480" height="270"></canvas>
+          </aside>
+        </div>
+
+        <div class="playback-bar" role="region" aria-label="Mission Timeline Controls">
+          <button type="button" class="btn btn-primary btn-sm" id="btn-play-pause" aria-pressed="true">
+            Pause Mission
+          </button>
+          <div class="scrubber-wrap">
+            <label for="slider-progress" class="muted mono">Timeline</label>
+            <input id="slider-progress" type="range" min="0" max="1" step="0.005" value="0.18" aria-label="Mission Flight Progress" />
+            <span class="mono muted" id="val-progress">18%</span>
+          </div>
+          <span class="muted mono">Keys: WASD / Arrows to navigate, R to reset</span>
+        </div>
+      </main>
+
+      <!-- RIGHT DOCK: MULTI-AGENT CORE, EXPLAINABLE ACTION REPORT & RECORDS -->
+      <aside class="dock-pane" id="pane-agents" aria-label="Multi-Agent AI Decision Core" data-mobile-hidden="true">
+        <div class="tab-bar" role="tablist" aria-label="Decision Core Panels">
+          <button type="button" class="tab-btn" role="tab" data-tab="agents" aria-selected="true">Agents</button>
+          <button type="button" class="tab-btn" role="tab" data-tab="actions" aria-selected="false">Action Plan</button>
+          <button type="button" class="tab-btn" role="tab" data-tab="detections" aria-selected="false">Detections</button>
+          <button type="button" class="tab-btn" role="tab" data-tab="math" aria-selected="false">Error &le;10m</button>
+        </div>
+
+        <div class="pane-scroll">
+          <!-- KPI Summary Strip -->
+          <div class="kpi-grid" aria-label="Disaster Impact Metrics">
+            <div class="kpi-box">
+              <div class="kpi-label">Inundated Area</div>
+              <div class="kpi-value" id="kpi-area">0.00 km²</div>
+            </div>
+            <div class="kpi-box">
+              <div class="kpi-label">Stranded People</div>
+              <div class="kpi-value" id="kpi-stranded" style="color: var(--accent-rose);">0</div>
+            </div>
+            <div class="kpi-box">
+              <div class="kpi-label">Impacted Structs</div>
+              <div class="kpi-value" id="kpi-buildings" style="color: var(--accent-amber);">0</div>
+            </div>
+            <div class="kpi-box">
+              <div class="kpi-label">Blocked Roads</div>
+              <div class="kpi-value" id="kpi-roads" style="color: var(--accent-cyan);">0</div>
+            </div>
+          </div>
+
+          <div id="tab-panel-agents" role="tabpanel"></div>
+          <div id="tab-panel-actions" role="tabpanel" hidden></div>
+          <div id="tab-panel-detections" role="tabpanel" hidden></div>
+          <div id="tab-panel-math" role="tabpanel" hidden></div>
+        </div>
+      </aside>
+    </div>
+
+    <!-- ACCESSIBLE MODAL DIALOG -->
+    <div class="modal-backdrop" id="modal-backdrop" hidden>
+      <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+        <div class="modal-head">
+          <h2 id="modal-title" style="margin: 0; font-size: 15px;">Export &amp; Inspection</h2>
+          <button type="button" class="btn btn-sm" id="btn-modal-close" aria-label="Close Dialog">Close (Esc)</button>
+        </div>
+        <div class="modal-body" id="modal-body"></div>
+      </div>
+    </div>
+
+    <script src="./vendor/leaflet/leaflet.js"></script>
+    <script type="module" src="./src/main.js"></script>
+  </body>
+</html>

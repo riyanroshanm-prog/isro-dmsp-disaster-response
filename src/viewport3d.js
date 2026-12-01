@@ -2,8 +2,9 @@
  * Three.js WebGL2 3D Disaster Viewport.
  * Renders continuous DEM terrain, SAR/Hyperspectral/Optical textures,
  * animated 3D flood inundation plane, UAV flight spline & camera frustum,
- * extruded building footprints, pulsing stranded-person beacons, rescue corridors,
- * keyboard camera controls, Dynamic Resolution Scaling (DRS), and WebGL context loss fallback.
+ * extruded building footprints, pulsing stranded-person beacons, animated rescue
+ * corridors, mouse hover tooltips, keyboard camera navigation, Dynamic
+ * Resolution Scaling (DRS), and WebGL context loss fallback.
  */
 
 import * as THREE from '../vendor/three/three.module.min.js';
@@ -30,14 +31,17 @@ export class Viewport3D {
     this.lastFrameTime = performance.now();
     this.avgFrameMs = 16.6;
 
-    // Keyboard navigation state
+    // Navigation & picking state
     this.keysPressed = new Set();
     this.raycaster = new THREE.Raycaster();
     this.pointer = new THREE.Vector2();
     this.pickables = [];
+    this.detectionNodes = new Map();
     this.beacons = [];
-    this.corridorDots = [];
+    this.corridorRunners = [];
     this.rotors = [];
+    this.lastStructuralKey = '';
+    this.lastDetectionsKey = '';
 
     this._initScene();
     this._bindEvents();
@@ -50,9 +54,9 @@ export class Viewport3D {
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x070d18);
-    this.scene.fog = new THREE.FogExp2(0x070d18, 0.0068);
+    this.scene.fog = new THREE.FogExp2(0x070d18, 0.0062);
 
-    this.camera = new THREE.PerspectiveCamera(48, width / height, 0.5, 350);
+    this.camera = new THREE.PerspectiveCamera(48, width / height, 0.5, 360);
     this.camera.position.set(42, 34, 48);
 
     this.renderer = new THREE.WebGLRenderer({
@@ -64,8 +68,14 @@ export class Viewport3D {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
+    this.tooltipEl = document.createElement('div');
+    this.tooltipEl.className = 'viewport-tooltip';
+    this.tooltipEl.hidden = true;
+    this.tooltipEl.setAttribute('role', 'status');
+
     this.container.replaceChildren();
     this.container.appendChild(this.renderer.domElement);
+    this.container.appendChild(this.tooltipEl);
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
@@ -130,14 +140,16 @@ export class Viewport3D {
   _buildUavModel() {
     this.uavCraft = new THREE.Group();
 
-    const bodyGeo = new THREE.BoxGeometry(1.4, 0.45, 2.1);
-    const bodyMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.5, roughness: 0.3 });
-    const body = new THREE.Mesh(bodyGeo, bodyMat);
+    const body = new THREE.Mesh(
+      new THREE.BoxGeometry(1.4, 0.45, 2.1),
+      new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.5, roughness: 0.3 })
+    );
     this.uavCraft.add(body);
 
-    const podGeo = new THREE.SphereGeometry(0.32, 12, 12);
-    const podMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0284c7, emissiveIntensity: 0.7 });
-    const pod = new THREE.Mesh(podGeo, podMat);
+    const pod = new THREE.Mesh(
+      new THREE.SphereGeometry(0.32, 12, 12),
+      new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0284c7, emissiveIntensity: 0.7 })
+    );
     pod.position.set(0, -0.35, 0.4);
     this.uavCraft.add(pod);
 
@@ -162,7 +174,6 @@ export class Viewport3D {
       this.rotors.push(rotor);
     }
 
-    // Camera Frustum Cone wireframe pointing downward
     const frustumGeo = new THREE.ConeGeometry(4.2, 11.5, 4, 1, true);
     frustumGeo.translate(0, -5.75, 0);
     frustumGeo.rotateY(Math.PI / 4);
@@ -193,6 +204,29 @@ export class Viewport3D {
     };
     this.renderer.domElement.addEventListener('webglcontextlost', this._onContextLostEvent, false);
 
+    this._onPointerMove = (event) => {
+      if (this.effectiveProfile === 'mobile' && event.pointerType === 'touch') return;
+      const rect = this.renderer.domElement.getBoundingClientRect();
+      this.pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+      this.pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+      this.raycaster.setFromCamera(this.pointer, this.camera);
+      const hits = this.raycaster.intersectObjects(this.pickables, false);
+      if (hits.length > 0 && hits[0].object.userData?.tooltipText) {
+        this.renderer.domElement.style.cursor = 'pointer';
+        this.tooltipEl.textContent = hits[0].object.userData.tooltipText;
+        this.tooltipEl.style.left = `${Math.min(rect.width - 210, Math.max(8, event.clientX - rect.left + 12))}px`;
+        this.tooltipEl.style.top = `${Math.max(8, event.clientY - rect.top - 32)}px`;
+        this.tooltipEl.hidden = false;
+      } else {
+        this.renderer.domElement.style.cursor = 'grab';
+        this.tooltipEl.hidden = true;
+      }
+    };
+
+    this._onPointerLeave = () => {
+      this.tooltipEl.hidden = true;
+    };
+
     this._onPointerDown = (event) => {
       const rect = this.renderer.domElement.getBoundingClientRect();
       this.pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
@@ -203,6 +237,9 @@ export class Viewport3D {
         this.onSelectDetection(hits[0].object.userData.detectionId);
       }
     };
+
+    this.renderer.domElement.addEventListener('pointermove', this._onPointerMove);
+    this.renderer.domElement.addEventListener('pointerleave', this._onPointerLeave);
     this.renderer.domElement.addEventListener('pointerdown', this._onPointerDown);
 
     this._onKeyDown = (e) => {
@@ -221,12 +258,17 @@ export class Viewport3D {
     if (profile === 'mobile') {
       this.drsScale = 0.85;
       this.dirLight.castShadow = false;
+      this.camera.far = 210; // Reduced draw distance for mobile GPUs
+      this.scene.fog.density = 0.0095;
       this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.15) * this.drsScale);
     } else {
       this.drsScale = 1.0;
       this.dirLight.castShadow = true;
+      this.camera.far = 360;
+      this.scene.fog.density = 0.0062;
       this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     }
+    this.camera.updateProjectionMatrix();
   }
 
   resize() {
@@ -250,10 +292,14 @@ export class Viewport3D {
   loadScenario(scenario, layers) {
     this.scenario = scenario;
     this.layers = { ...layers };
+    this.lastStructuralKey = '';
+    this.lastDetectionsKey = '';
 
     this._clearGroup(this.terrainGroup);
     this._clearGroup(this.waterGroup);
     this._clearGroup(this.facilityGroup);
+    this._clearGroup(this.detectionGroup);
+    this.detectionNodes.clear();
 
     // 1. DEM Terrain Mesh (80x80 scene units)
     const segs = this.effectiveProfile === 'mobile' ? 48 : 72;
@@ -266,13 +312,11 @@ export class Viewport3D {
     for (let i = 0; i < pos.count; i++) {
       const sx = pos.getX(i);
       const sz = pos.getZ(i);
-      // Map Three.js (X=East, Z=-North) to ENU
       const e = sx / WORLD_SCALE;
       const n = -sz / WORLD_SCALE;
       const elev = scenario.getTerrainElevation(e, n);
-      pos.setY(i, elev * WORLD_SCALE * 1.8); // Subtle 1.8x vertical relief exaggeration for clarity
+      pos.setY(i, elev * WORLD_SCALE * 1.8);
 
-      // Base terrain color ramp
       const t = Math.min(1, elev / 20);
       colors[i * 3] = 0.08 + t * 0.14;
       colors[i * 3 + 1] = 0.16 + t * 0.22;
@@ -322,7 +366,8 @@ export class Viewport3D {
     this.uavPathLine = new THREE.Mesh(tubeGeo, tubeMat);
     this.uavGroup.add(this.uavPathLine);
 
-    // 4. Critical GIS Facilities
+    // 4. Critical GIS Facilities (distinct geometry + hover tooltip metadata)
+    this.facilityPickables = [];
     for (const fac of scenario.facilities) {
       const fz = scenario.getTerrainElevation(fac.e, fac.n) * WORLD_SCALE * 1.8;
       const color =
@@ -333,12 +378,23 @@ export class Viewport3D {
             : fac.type === 'power'
               ? 0xf59e0b
               : 0xa855f7;
-      const pillar = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.45, 0.7, 2.2, 8),
+      const geo =
+        fac.type === 'power'
+          ? new THREE.BoxGeometry(1.1, 2.0, 1.1)
+          : fac.type === 'helipad'
+            ? new THREE.CylinderGeometry(0.95, 0.95, 0.35, 16)
+            : new THREE.CylinderGeometry(0.45, 0.7, 2.2, 8);
+      const mesh = new THREE.Mesh(
+        geo,
         new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.35 })
       );
-      pillar.position.set(fac.e * WORLD_SCALE, fz + 1.1, -fac.n * WORLD_SCALE);
-      this.facilityGroup.add(pillar);
+      const yOffset = fac.type === 'helipad' ? 0.2 : 1.05;
+      mesh.position.set(fac.e * WORLD_SCALE, fz + yOffset, -fac.n * WORLD_SCALE);
+      mesh.userData = {
+        tooltipText: `${fac.name} [${fac.type.toUpperCase()}] • Cap: ${fac.capacity}`,
+      };
+      this.facilityGroup.add(mesh);
+      this.facilityPickables.push(mesh);
     }
 
     this._applyTerrainMode(layers);
@@ -359,15 +415,12 @@ export class Viewport3D {
       const t = Math.min(1, elev / 20);
 
       if (sar && !optical && !hyper) {
-        // SAR C-band grayscale radar backscatter
         const speckle = 0.04 * Math.sin(e * 0.4) * Math.cos(n * 0.4);
         const lum = Math.max(0.05, Math.min(0.85, 0.15 + t * 0.55 + speckle));
         col.setXYZ(i, lum * 0.85, lum * 0.95, lum * 1.05);
       } else if (hyper) {
-        // Hyperspectral moisture/vegetation false color
         col.setXYZ(i, 0.14 + (1 - t) * 0.42, 0.12 + t * 0.46, 0.32 + (1 - t) * 0.25);
       } else {
-        // Optical + optional SAR tint
         const sarBoost = sar ? 0.08 : 0;
         col.setXYZ(i, 0.09 + t * 0.18 + sarBoost, 0.2 + t * 0.28 + sarBoost, 0.16 + t * 0.14 + sarBoost * 1.4);
       }
@@ -376,12 +429,21 @@ export class Viewport3D {
   }
 
   /**
-   * Update dynamic mission state (UAV position, water level, detections, roads, corridors).
+   * Smoothly interpolate UAV craft & camera frustum at 60 FPS without triggering pipeline rebuilds.
+   */
+  setLiveUavPose(pose) {
+    if (!pose || !this.uavCraft) return;
+    this.uavCraft.position.set(pose.e * WORLD_SCALE, pose.u * WORLD_SCALE, -pose.n * WORLD_SCALE);
+    this.uavCraft.rotation.set(0, -(pose.yawDeg * Math.PI) / 180, 0);
+    this.frustumCone.rotation.x = ((90 + pose.gimbalPitchDeg) * Math.PI) / 180;
+  }
+
+  /**
+   * Update dynamic mission state cleanly, only rebuilding geometries when signatures change.
    */
   updateMissionState(state, activeData) {
     if (!this.scenario || !activeData) return;
 
-    // Layer toggles
     const prevModeKey = `${this.layers.optical}-${this.layers.sar}-${this.layers.hyperspectral}`;
     const nextModeKey = `${state.layers.optical}-${state.layers.sar}-${state.layers.hyperspectral}`;
     this.layers = { ...state.layers };
@@ -396,32 +458,33 @@ export class Viewport3D {
     this.heatmapGroup.visible = state.layers.heatmap;
     this.waterGroup.visible = state.layers.floodContours;
 
-    // Water level
     if (this.waterMesh) {
       this.waterMesh.position.y = activeData.waterElevation * WORLD_SCALE * 1.8;
     }
 
-    // UAV Pose & Frustum targeting
-    const pose = activeData.telemetry?.enuPose;
-    if (pose && this.uavCraft) {
-      this.uavCraft.position.set(pose.e * WORLD_SCALE, pose.u * WORLD_SCALE, -pose.n * WORLD_SCALE);
-      this.uavCraft.rotation.set(0, -(pose.yawDeg * Math.PI) / 180, 0);
-      this.frustumCone.rotation.x = ((90 + pose.gimbalPitchDeg) * Math.PI) / 180;
+    this.setLiveUavPose(activeData.telemetry?.enuPose);
+
+    const structuralKey = [
+      this.scenario.id,
+      activeData.waterElevation.toFixed(2),
+      activeData.roadAssessment.edges.map((e) => e.status).join(','),
+      activeData.actionPlan.routes.map((r) => `${r.id}:${r.points.length}`).join(','),
+    ].join('|');
+
+    if (structuralKey !== this.lastStructuralKey) {
+      this.lastStructuralKey = structuralKey;
+      this._rebuildRoadsAndCorridors(activeData);
     }
 
-    // Rebuild Detections, Roads, Corridors, and Heatmap efficiently when data refreshes
-    this._rebuildDynamicEntities(state, activeData);
+    this._syncDetectionsAndHeatmap(state, activeData);
+    this._refreshPickables(state.layers.gisFacilities);
   }
 
-  _rebuildDynamicEntities(state, activeData) {
-    this._clearGroup(this.detectionGroup);
+  _rebuildRoadsAndCorridors(activeData) {
     this._clearGroup(this.roadGroup);
     this._clearGroup(this.corridorGroup);
-    this._clearGroup(this.heatmapGroup);
-    this.pickables = [];
-    this.beacons = [];
+    this.corridorRunners = [];
 
-    // 1. Road Network Edges
     for (const edge of activeData.roadAssessment.edges) {
       const z1 = this.scenario.getTerrainElevation(edge.fromNode.e, edge.fromNode.n) * WORLD_SCALE * 1.8 + 0.14;
       const z2 = this.scenario.getTerrainElevation(edge.toNode.e, edge.toNode.n) * WORLD_SCALE * 1.8 + 0.14;
@@ -432,92 +495,9 @@ export class Viewport3D {
       const geo = new THREE.BufferGeometry().setFromPoints(pts);
       const color =
         edge.status === 'BLOCKED' ? 0xef4444 : edge.status === 'WATERLOGGED' ? 0xf59e0b : 0x64748b;
-      const line = new THREE.Line(geo, new THREE.LineBasicMaterial({ color }));
-      this.roadGroup.add(line);
+      this.roadGroup.add(new THREE.Line(geo, new THREE.LineBasicMaterial({ color })));
     }
 
-    // 2. Georeferenced Detection Markers
-    for (const det of activeData.detections) {
-      const gx = det.enu.e * WORLD_SCALE;
-      const gz = -det.enu.n * WORLD_SCALE;
-      const gy = det.groundElevationM * WORLD_SCALE * 1.8;
-      const isSelected = det.id === state.selectedDetectionId;
-
-      if (det.object_class === 'building') {
-        const bw = Math.max(1.0, det.dimensions.w * WORLD_SCALE);
-        const bd = Math.max(1.0, det.dimensions.d * WORLD_SCALE);
-        const bh = Math.max(0.8, det.dimensions.h * WORLD_SCALE * 1.4);
-        const col =
-          det.damageState === 'SEVERE_INUNDATION'
-            ? 0xef4444
-            : det.damageState === 'MODERATE_FLOOD'
-              ? 0xf59e0b
-              : 0x38bdf8;
-        const mesh = new THREE.Mesh(
-          new THREE.BoxGeometry(bw, bh, bd),
-          new THREE.MeshStandardMaterial({
-            color: col,
-            emissive: isSelected ? 0xffffff : col,
-            emissiveIntensity: isSelected ? 0.45 : 0.15,
-            roughness: 0.45,
-          })
-        );
-        mesh.position.set(gx, gy + bh * 0.5, gz);
-        mesh.castShadow = true;
-        mesh.userData = { detectionId: det.id };
-        this.detectionGroup.add(mesh);
-        this.pickables.push(mesh);
-      } else if (det.object_class === 'vehicle') {
-        const col = det.damageState === 'SUBMERGED' ? 0xf97316 : 0xfacc15;
-        const mesh = new THREE.Mesh(
-          new THREE.BoxGeometry(0.95, 0.45, 0.55),
-          new THREE.MeshStandardMaterial({
-            color: col,
-            emissive: isSelected ? 0xffffff : col,
-            emissiveIntensity: isSelected ? 0.5 : 0.2,
-          })
-        );
-        mesh.position.set(gx, gy + 0.3, gz);
-        mesh.userData = { detectionId: det.id };
-        this.detectionGroup.add(mesh);
-        this.pickables.push(mesh);
-      } else {
-        // Person / Stranded Cluster Beacon
-        const col = det.damageState === 'CRITICAL_STRANDED' ? 0xff2e63 : 0xf43f5e;
-        const beacon = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.18, 0.35, 1.8, 8),
-          new THREE.MeshStandardMaterial({
-            color: col,
-            emissive: col,
-            emissiveIntensity: isSelected ? 0.95 : 0.65,
-          })
-        );
-        beacon.position.set(gx, gy + 0.9, gz);
-        beacon.userData = { detectionId: det.id };
-        this.detectionGroup.add(beacon);
-        this.pickables.push(beacon);
-
-        const ring = new THREE.Mesh(
-          new THREE.RingGeometry(0.45, 0.72, 20),
-          new THREE.MeshBasicMaterial({ color: col, side: THREE.DoubleSide, transparent: true, opacity: 0.8 })
-        );
-        ring.rotation.x = -Math.PI / 2;
-        ring.position.set(gx, Math.max(gy, activeData.waterElevation * WORLD_SCALE * 1.8) + 0.08, gz);
-        this.detectionGroup.add(ring);
-        this.beacons.push(ring);
-
-        // Density Heatmap Halo
-        const heat = new THREE.Mesh(
-          new THREE.CircleGeometry(2.8, 18),
-          new THREE.MeshBasicMaterial({ color: 0xff2e63, transparent: true, opacity: 0.18, depthWrite: false })
-        );
-        heat.rotation.x = -Math.PI / 2;
-        heat.position.set(gx, Math.max(gy, activeData.waterElevation * WORLD_SCALE * 1.8) + 0.06, gz);
-        this.heatmapGroup.add(heat);
-      }
-    }
-
-    // 3. Priority Rescue Corridors
     for (const route of activeData.actionPlan.routes) {
       if (route.points.length < 2) continue;
       const vecs = route.points.map((pt) => {
@@ -528,10 +508,149 @@ export class Viewport3D {
       const curve = new THREE.CatmullRomCurve3(vecs);
       const col = route.resourceType === 'helicopter' ? 0xc084fc : 0x10b981;
       const tube = new THREE.Mesh(
-        new THREE.TubeGeometry(curve, 32, 0.18, 6, false),
-        new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.88 })
+        new THREE.TubeGeometry(curve, 28, 0.17, 6, false),
+        new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.85 })
       );
       this.corridorGroup.add(tube);
+
+      const runner = new THREE.Mesh(
+        new THREE.SphereGeometry(0.32, 10, 10),
+        new THREE.MeshBasicMaterial({ color: 0xffffff })
+      );
+      this.corridorGroup.add(runner);
+      this.corridorRunners.push({
+        mesh: runner,
+        curve,
+        offset: this.corridorRunners.length * 0.25,
+      });
+    }
+  }
+
+  _syncDetectionsAndHeatmap(state, activeData) {
+    const detSetKey = [
+      this.scenario.id,
+      activeData.detections.map((d) => `${d.id}:${d.damageState}`).join(','),
+    ].join('|');
+
+    if (detSetKey !== this.lastDetectionsKey) {
+      this.lastDetectionsKey = detSetKey;
+      this._clearGroup(this.detectionGroup);
+      this._clearGroup(this.heatmapGroup);
+      this.detectionNodes.clear();
+      this.beacons = [];
+
+      for (const det of activeData.detections) {
+        this._createDetectionMesh(det, activeData.waterElevation);
+      }
+    }
+
+    // Update positions, selection highlights, and tooltips in-place without GPU reallocation
+    for (const det of activeData.detections) {
+      const node = this.detectionNodes.get(det.id);
+      if (!node) continue;
+      const gx = det.enu.e * WORLD_SCALE;
+      const gz = -det.enu.n * WORLD_SCALE;
+      const gy = det.groundElevationM * WORLD_SCALE * 1.8;
+      const isSelected = det.id === state.selectedDetectionId;
+
+      node.mesh.position.x = gx;
+      node.mesh.position.z = gz;
+      node.mesh.position.y = gy + node.yOffset;
+      node.mesh.material.emissive.setHex(isSelected ? 0xffffff : node.baseColor);
+      node.mesh.material.emissiveIntensity = isSelected ? 0.75 : node.baseEmissive;
+      node.mesh.userData.tooltipText = `${det.label} (${det.object_class}) • ${det.damageState} • Err ${det.positional_error_estimate}m`;
+
+      if (node.ring) {
+        const ringY = Math.max(gy, activeData.waterElevation * WORLD_SCALE * 1.8) + 0.08;
+        node.ring.position.set(gx, ringY, gz);
+      }
+      if (node.heat) {
+        const heatY = Math.max(gy, activeData.waterElevation * WORLD_SCALE * 1.8) + 0.06;
+        node.heat.position.set(gx, heatY, gz);
+      }
+    }
+  }
+
+  _createDetectionMesh(det, waterElevation) {
+    const gx = det.enu.e * WORLD_SCALE;
+    const gz = -det.enu.n * WORLD_SCALE;
+    const gy = det.groundElevationM * WORLD_SCALE * 1.8;
+
+    if (det.object_class === 'building') {
+      const bw = Math.max(1.0, det.dimensions.w * WORLD_SCALE);
+      const bd = Math.max(1.0, det.dimensions.d * WORLD_SCALE);
+      const bh = Math.max(0.8, det.dimensions.h * WORLD_SCALE * 1.4);
+      const col =
+        det.damageState === 'SEVERE_INUNDATION'
+          ? 0xef4444
+          : det.damageState === 'MODERATE_FLOOD'
+            ? 0xf59e0b
+            : 0x38bdf8;
+      const mesh = new THREE.Mesh(
+        new THREE.BoxGeometry(bw, bh, bd),
+        new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 0.15, roughness: 0.45 })
+      );
+      mesh.position.set(gx, gy + bh * 0.5, gz);
+      mesh.castShadow = true;
+      mesh.userData = { detectionId: det.id, tooltipText: det.label };
+      this.detectionGroup.add(mesh);
+      this.detectionNodes.set(det.id, { mesh, yOffset: bh * 0.5, baseColor: col, baseEmissive: 0.15 });
+      return;
+    }
+
+    if (det.object_class === 'vehicle') {
+      const col = det.damageState === 'SUBMERGED' ? 0xf97316 : 0xfacc15;
+      const mesh = new THREE.Mesh(
+        new THREE.BoxGeometry(0.95, 0.45, 0.55),
+        new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 0.2 })
+      );
+      mesh.position.set(gx, gy + 0.3, gz);
+      mesh.userData = { detectionId: det.id, tooltipText: det.label };
+      this.detectionGroup.add(mesh);
+      this.detectionNodes.set(det.id, { mesh, yOffset: 0.3, baseColor: col, baseEmissive: 0.2 });
+      return;
+    }
+
+    const col = det.damageState === 'CRITICAL_STRANDED' ? 0xff2e63 : 0xf43f5e;
+    const beacon = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.18, 0.35, 1.8, 8),
+      new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 0.65 })
+    );
+    beacon.position.set(gx, gy + 0.9, gz);
+    beacon.userData = { detectionId: det.id, tooltipText: det.label };
+    this.detectionGroup.add(beacon);
+
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(0.45, 0.72, 20),
+      new THREE.MeshBasicMaterial({ color: col, side: THREE.DoubleSide, transparent: true, opacity: 0.8 })
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.set(gx, Math.max(gy, waterElevation * WORLD_SCALE * 1.8) + 0.08, gz);
+    this.detectionGroup.add(ring);
+    this.beacons.push(ring);
+
+    const heat = new THREE.Mesh(
+      new THREE.CircleGeometry(2.8, 18),
+      new THREE.MeshBasicMaterial({ color: 0xff2e63, transparent: true, opacity: 0.18, depthWrite: false })
+    );
+    heat.rotation.x = -Math.PI / 2;
+    heat.position.set(gx, Math.max(gy, waterElevation * WORLD_SCALE * 1.8) + 0.06, gz);
+    this.heatmapGroup.add(heat);
+
+    this.detectionNodes.set(det.id, {
+      mesh: beacon,
+      ring,
+      heat,
+      yOffset: 0.9,
+      baseColor: col,
+      baseEmissive: 0.65,
+    });
+  }
+
+  _refreshPickables(includeFacilities) {
+    this.pickables = [...Array.from(this.detectionNodes.values()).map((n) => n.mesh)];
+    if (includeFacilities && this.facilityPickables) {
+      this.pickables.push(...this.facilityPickables);
     }
   }
 
@@ -581,17 +700,21 @@ export class Viewport3D {
       this._handleKeyboardNavigation(dt);
       this.controls.update();
 
-      // Spin UAV rotors & pulse beacons smoothly
       for (const r of this.rotors) r.rotation.y += dt * 28;
       const pulse = 1 + 0.25 * Math.sin(now * 0.006);
       for (const b of this.beacons) b.scale.set(pulse, pulse, 1);
+
+      for (const runner of this.corridorRunners) {
+        const u = (now * 0.00022 + runner.offset) % 1;
+        runner.curve.getPointAt(u, runner.mesh.position);
+      }
+
       if (this.waterMesh) {
         this.waterMesh.material.opacity = 0.58 + 0.05 * Math.sin(now * 0.002);
       }
 
       this.renderer.render(this.scene, this.camera);
 
-      // Performance profiling & Dynamic Resolution Scaling (DRS)
       this.frameCount++;
       this.avgFrameMs = this.avgFrameMs * 0.92 + dtMs * 0.08;
       if (now - this.fpsWindowStart >= 650) {
@@ -628,8 +751,11 @@ export class Viewport3D {
     if (this._resizeObserver) this._resizeObserver.disconnect();
     if (this.renderer?.domElement) {
       this.renderer.domElement.removeEventListener('webglcontextlost', this._onContextLostEvent);
+      this.renderer.domElement.removeEventListener('pointermove', this._onPointerMove);
+      this.renderer.domElement.removeEventListener('pointerleave', this._onPointerLeave);
       this.renderer.domElement.removeEventListener('pointerdown', this._onPointerDown);
       this.renderer.dispose();
     }
+    this.tooltipEl?.remove();
   }
 }

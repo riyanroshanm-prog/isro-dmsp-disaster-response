@@ -189,13 +189,13 @@ textarea {
 }
 
 .btn-primary {
-  background: #0284c7;
+  background: #0369a1;
   border-color: #38bdf8;
   color: #ffffff;
 }
 
 .btn-primary:hover {
-  background: #0369a1;
+  background: #075985;
 }
 
 .btn-danger {
@@ -224,7 +224,7 @@ textarea {
 }
 
 .mobile-nav-bar button[aria-pressed='true'] {
-  background: #0284c7;
+  background: #0369a1;
   border-color: #38bdf8;
   color: #ffffff;
 }
@@ -296,8 +296,24 @@ textarea {
 }
 
 .viewport-host {
+  position: relative;
   width: 100%;
   height: 100%;
+}
+
+.viewport-tooltip {
+  position: absolute;
+  pointer-events: none;
+  z-index: 460;
+  padding: 5px 9px;
+  border-radius: var(--radius-sm);
+  background: rgba(6, 11, 20, 0.94);
+  border: 1px solid var(--accent-cyan);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  max-width: 240px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5);
 }
 
 .viewport-overlay-top {

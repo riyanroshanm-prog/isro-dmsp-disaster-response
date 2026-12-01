@@ -115,8 +115,8 @@ export const SCENARIOS = {
     weatherNote: 'Dense Valley Fog & Debris Flow — Multi-Temporal Delta Active',
     origin: { lat: 11.5512, lon: 76.1318, altM: 840.0 },
     extentMeters: 800,
-    baseWaterLevel: 3.4,
-    preDisasterAreaKm2: 0.042,
+    baseWaterLevel: 9.2,
+    preDisasterAreaKm2: 0.055,
     camera: {
       width: 1920,
       height: 1080,

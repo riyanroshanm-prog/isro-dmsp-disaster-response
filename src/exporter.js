@@ -4,6 +4,7 @@
  * and human-readable Explainable Action Reports (SITREP).
  */
 
+import { enuToWgs84 } from './georeferencing.js';
 import { sanitizeCsvCell } from './security.js';
 
 /**
@@ -38,12 +39,10 @@ export function buildGeoJsonExport(scenario, state, activeData) {
 
   // Include priority rescue corridors as LineString features
   for (const route of activeData.actionPlan.routes) {
-    const origin = scenario.origin;
-    const cosLat = Math.cos((origin.lat * Math.PI) / 180);
-    const coords = route.points.map((pt) => [
-      Number((origin.lon + pt.e / (111320 * cosLat)).toFixed(6)),
-      Number((origin.lat + pt.n / 111320).toFixed(6)),
-    ]);
+    const coords = route.points.map((pt) => {
+      const wgs = enuToWgs84(pt.e, pt.n, 0, scenario.origin);
+      return [wgs.longitude, wgs.latitude];
+    });
     features.push({
       type: 'Feature',
       id: route.id,

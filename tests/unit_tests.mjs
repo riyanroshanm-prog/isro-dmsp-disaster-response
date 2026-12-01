@@ -3,6 +3,7 @@
  * Security Validation, and Standardized GeoJSON/CSV Exporters.
  */
 
+import { createStore } from '../src/store.js';
 import { SCENARIOS } from '../src/scenarios.js';
 import {
   enuToWgs84,
@@ -123,6 +124,38 @@ test('Security validator blocks prototype pollution, out-of-range coords, and CS
     '{"__proto__":{"polluted":true},"features":[{"geometry":{"coordinates":[93.17,26.65,68]},"properties":{"object_class":"person","label":"Test"}}]}'
   );
   assert(valid.length === 1 && !('polluted' in Object.prototype), 'Prototype pollution guard failed');
+
+  let threwSize = false;
+  try {
+    validateImportedTelemetryJson('x'.repeat(520 * 1024));
+  } catch {
+    threwSize = true;
+  }
+  assert(threwSize, 'Oversized payload > 512KB must be rejected');
+});
+
+// 8. Full UAV Spline Sweep <= 10m Error Guarantee
+test('All scenarios maintain <= 10.0m mean error across entire flight spline', () => {
+  for (const [id, scenario] of Object.entries(SCENARIOS)) {
+    for (const p of [0.0, 0.25, 0.5, 0.75]) {
+      const frame = runGeoreferencingFrame(scenario, p, { bundleOptimized: true });
+      assert(frame.stats.meanErrorM <= 10.0, `${id} at p=${p} exceeded 10m: ${frame.stats.meanErrorM}m`);
+    }
+  }
+});
+
+// 9. Isolated Store Selector Subscription Efficiency
+test('Isolated store selector only notifies when selected slice changes', () => {
+  const store = createStore({ fps: 60, floodSurgeMeters: 1.5 });
+  let calls = 0;
+  const unsub = store.subscribeSelector((s) => s.floodSurgeMeters, () => {
+    calls++;
+  });
+  store.setState({ fps: 59 });
+  assert(calls === 0, 'Unrelated fps update should not trigger floodSurge selector');
+  store.setState({ floodSurgeMeters: 2.0 });
+  assert(calls === 1, 'Matching slice update should trigger selector once');
+  unsub();
 });
 
 export function getTestSummary() {

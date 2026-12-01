@@ -25,24 +25,9 @@
   <body>
     <main class="card">
       <h1>ISRO DMSP Automated Test Suite</h1>
-      <p id="summary">Running tests...</p>
+      <p id="summary" role="status" aria-live="polite">Running tests...</p>
       <ul id="list"></ul>
     </main>
-    <script type="module">
-      import { getTestSummary } from './unit_tests.mjs';
-      const summary = getTestSummary();
-      const summaryEl = document.getElementById('summary');
-      summaryEl.textContent = `Passed ${summary.passed} / ${summary.total} tests (Failed: ${summary.failed})`;
-      summaryEl.className = summary.failed === 0 ? 'pass' : 'fail';
-      window.__TEST_SUMMARY__ = summary;
-
-      const listEl = document.getElementById('list');
-      for (const item of summary.results) {
-        const li = document.createElement('li');
-        li.className = item.passed ? 'pass' : 'fail';
-        li.textContent = `${item.passed ? '[PASS]' : '[FAIL]'} ${item.name}${item.error ? ` — ${item.error}` : ''}`;
-        listEl.appendChild(li);
-      }
-    </script>
+    <script type="module" src="./run.js"></script>
   </body>
 </html>

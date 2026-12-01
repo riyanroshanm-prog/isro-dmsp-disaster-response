@@ -31,6 +31,7 @@ let importedDetections = [];
 let activeTab = 'agents';
 let lastPlayTick = performance.now();
 let lastAgentUpdate = 0;
+let lastModalTrigger = null;
 
 // DOM References
 const dom = {
@@ -113,8 +114,9 @@ function mountRenderer(mode, reason = null) {
         onSelectDetection: (detId) => selectDetection(detId),
         onPerfSample: (perf) => {
           missionStore.setState({ perf });
+          const currentProfile = missionStore.getState().effectiveProfile;
           dom.pillFps.textContent =
-            state.effectiveProfile === 'mobile'
+            currentProfile === 'mobile'
               ? `${perf.fps} FPS (DRS ${perf.drsScale}x)`
               : `${perf.fps} FPS`;
         },
@@ -285,12 +287,33 @@ function renderActiveTab(scenario, state, output) {
   }
 }
 
+function activateTab(tabKey) {
+  activeTab = tabKey;
+  document.querySelectorAll('.tab-btn').forEach((b) => {
+    const selected = b.dataset.tab === tabKey;
+    b.setAttribute('aria-selected', String(selected));
+    b.setAttribute('tabindex', selected ? '0' : '-1');
+  });
+  dom.panelAgents.hidden = tabKey !== 'agents';
+  dom.panelActions.hidden = tabKey !== 'actions';
+  dom.panelDetections.hidden = tabKey !== 'detections';
+  dom.panelMath.hidden = tabKey !== 'math';
+  if (activePipelineOutput) {
+    renderActiveTab(SCENARIOS[missionStore.getState().scenarioId], missionStore.getState(), activePipelineOutput);
+  }
+}
+
 function selectDetection(detId) {
   missionStore.setState({ selectedDetectionId: detId });
+  if (activeTab !== 'detections') {
+    activateTab('detections');
+  }
   if (activePipelineOutput) {
-    if (viewport3d) viewport3d.updateMissionState(missionStore.getState(), activePipelineOutput);
-    if (uavFeed) uavFeed.render(SCENARIOS[missionStore.getState().scenarioId], missionStore.getState(), activePipelineOutput);
-    renderActiveTab(SCENARIOS[missionStore.getState().scenarioId], missionStore.getState(), activePipelineOutput);
+    const state = missionStore.getState();
+    const scenario = SCENARIOS[state.scenarioId];
+    if (viewport3d) viewport3d.updateMissionState(state, activePipelineOutput);
+    if (uavFeed) uavFeed.render(scenario, state, activePipelineOutput);
+    renderActiveTab(scenario, state, activePipelineOutput);
   }
 }
 
@@ -304,6 +327,11 @@ function simulationLoop(now) {
     missionStore.setState({ missionProgress: nextProgress });
     dom.sliderProgress.value = nextProgress.toFixed(3);
     dom.valProgress.textContent = `${Math.round(nextProgress * 100)}%`;
+
+    if (viewport3d) {
+      const scenario = SCENARIOS[state.scenarioId];
+      viewport3d.setLiveUavPose(scenario.getUavPose(nextProgress));
+    }
 
     if (now - lastAgentUpdate > 95) {
       lastAgentUpdate = now;
@@ -419,17 +447,21 @@ function bindUiEvents() {
     }
   });
 
-  // Right Pane Tabs
-  document.querySelectorAll('.tab-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      activeTab = btn.dataset.tab;
-      document.querySelectorAll('.tab-btn').forEach((b) => b.setAttribute('aria-selected', String(b === btn)));
-      dom.panelAgents.hidden = activeTab !== 'agents';
-      dom.panelActions.hidden = activeTab !== 'actions';
-      dom.panelDetections.hidden = activeTab !== 'detections';
-      dom.panelMath.hidden = activeTab !== 'math';
-      if (activePipelineOutput) {
-        renderActiveTab(SCENARIOS[missionStore.getState().scenarioId], missionStore.getState(), activePipelineOutput);
+  // Right Pane Tabs (Click + WAI-ARIA Arrow Keys)
+  const tabButtons = Array.from(document.querySelectorAll('.tab-btn'));
+  tabButtons.forEach((btn, idx) => {
+    btn.addEventListener('click', () => activateTab(btn.dataset.tab));
+    btn.addEventListener('keydown', (e) => {
+      let targetIdx = null;
+      if (e.key === 'ArrowRight') targetIdx = (idx + 1) % tabButtons.length;
+      else if (e.key === 'ArrowLeft') targetIdx = (idx - 1 + tabButtons.length) % tabButtons.length;
+      else if (e.key === 'Home') targetIdx = 0;
+      else if (e.key === 'End') targetIdx = tabButtons.length - 1;
+      if (targetIdx !== null) {
+        e.preventDefault();
+        const nextBtn = tabButtons[targetIdx];
+        activateTab(nextBtn.dataset.tab);
+        nextBtn.focus();
       }
     });
   });
@@ -456,7 +488,29 @@ function bindUiEvents() {
   });
 
   window.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && !dom.modalBackdrop.hidden) closeModal();
+    if (!dom.modalBackdrop.hidden) {
+      if (e.key === 'Escape') {
+        closeModal();
+        return;
+      }
+      if (e.key === 'Tab') {
+        const focusables = Array.from(
+          dom.modalBackdrop.querySelectorAll('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])')
+        ).filter((node) => !node.disabled);
+        if (focusables.length > 0) {
+          const first = focusables[0];
+          const last = focusables[focusables.length - 1];
+          if (e.shiftKey && document.activeElement === first) {
+            e.preventDefault();
+            last.focus();
+          } else if (!e.shiftKey && document.activeElement === last) {
+            e.preventDefault();
+            first.focus();
+          }
+        }
+      }
+      return;
+    }
     if (e.key.toLowerCase() === 'r' && !['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName)) {
       viewport3d?.resetCamera();
     }
@@ -464,6 +518,7 @@ function bindUiEvents() {
 }
 
 function openExportModal() {
+  lastModalTrigger = document.activeElement;
   const state = missionStore.getState();
   const scenario = SCENARIOS[state.scenarioId];
   const geojsonStr = JSON.stringify(buildGeoJsonExport(scenario, state, activePipelineOutput), null, 2);
@@ -490,6 +545,7 @@ function openExportModal() {
 }
 
 function openImportModal() {
+  lastModalTrigger = document.activeElement;
   const scenario = SCENARIOS[missionStore.getState().scenarioId];
   dom.modalTitle.textContent = 'Import Validated UAV Telemetry / GeoJSON';
   dom.modalBody.replaceChildren();
@@ -542,6 +598,7 @@ function openImportModal() {
 }
 
 function openHelpModal() {
+  lastModalTrigger = document.activeElement;
   dom.modalTitle.textContent = 'System Guide & Keyboard Accessibility';
   dom.modalBody.replaceChildren();
   const guide = el(
@@ -573,6 +630,10 @@ function openHelpModal() {
 
 function closeModal() {
   dom.modalBackdrop.hidden = true;
+  if (lastModalTrigger && typeof lastModalTrigger.focus === 'function') {
+    lastModalTrigger.focus();
+  }
+  lastModalTrigger = null;
 }
 
 async function updateCacheBadge() {

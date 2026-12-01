@@ -35,6 +35,7 @@ class DisasterSystemVerificationTests(unittest.TestCase):
             'vendor/leaflet/leaflet.css',
             'tests/unit_tests.mjs',
             'tests/run.html',
+            'tests/run.js',
         ]
         for rel in required:
             self.assertTrue((ROOT / rel).is_file(), f'Missing required file: {rel}')
@@ -69,11 +70,19 @@ class DisasterSystemVerificationTests(unittest.TestCase):
             self.assertIn(token, html, f'Missing accessibility token in index.html: {token}')
 
     def test_security_zero_innerhtml_or_secrets(self):
-        for js_file in (ROOT / 'src').glob('*.js'):
+        for js_file in list((ROOT / 'src').glob('*.js')) + [ROOT / 'tests' / 'run.js']:
             text = js_file.read_text(encoding='utf-8')
             self.assertNotIn('.innerHTML', text, f'innerHTML disallowed in {js_file.name}')
             self.assertNotIn('eval(', text, f'eval() disallowed in {js_file.name}')
             self.assertNotRegex(text, r'(?i)(api_key|secret_key|password)\s*=\s*["\'][^"\']+["\']')
+
+    def test_html_csp_no_inline_scripts(self):
+        for html_path in [ROOT / 'index.html', ROOT / 'tests' / 'run.html']:
+            html = html_path.read_text(encoding='utf-8')
+            inline_scripts = re.findall(r'<script(?![^>]*\bsrc=)[^>]*>', html, flags=re.IGNORECASE)
+            self.assertEqual(inline_scripts, [], f'Inline <script> violates strict CSP in {html_path.name}')
+            inline_handlers = re.findall(r'\son[a-z]+\s*=', html, flags=re.IGNORECASE)
+            self.assertEqual(inline_handlers, [], f'Inline event handler violates CSP in {html_path.name}')
 
 
 if __name__ == '__main__':

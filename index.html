@@ -184,10 +184,10 @@
       <!-- RIGHT DOCK: MULTI-AGENT CORE, EXPLAINABLE ACTION REPORT & RECORDS -->
       <aside class="dock-pane" id="pane-agents" aria-label="Multi-Agent AI Decision Core" data-mobile-hidden="true">
         <div class="tab-bar" role="tablist" aria-label="Decision Core Panels">
-          <button type="button" class="tab-btn" role="tab" data-tab="agents" aria-selected="true">Agents</button>
-          <button type="button" class="tab-btn" role="tab" data-tab="actions" aria-selected="false">Action Plan</button>
-          <button type="button" class="tab-btn" role="tab" data-tab="detections" aria-selected="false">Detections</button>
-          <button type="button" class="tab-btn" role="tab" data-tab="math" aria-selected="false">Error &le;10m</button>
+          <button type="button" class="tab-btn" id="tab-btn-agents" role="tab" data-tab="agents" aria-selected="true" aria-controls="tab-panel-agents" tabindex="0">Agents</button>
+          <button type="button" class="tab-btn" id="tab-btn-actions" role="tab" data-tab="actions" aria-selected="false" aria-controls="tab-panel-actions" tabindex="-1">Action Plan</button>
+          <button type="button" class="tab-btn" id="tab-btn-detections" role="tab" data-tab="detections" aria-selected="false" aria-controls="tab-panel-detections" tabindex="-1">Detections</button>
+          <button type="button" class="tab-btn" id="tab-btn-math" role="tab" data-tab="math" aria-selected="false" aria-controls="tab-panel-math" tabindex="-1">Error &le;10m</button>
         </div>
 
         <div class="pane-scroll">
@@ -211,10 +211,10 @@
             </div>
           </div>
 
-          <div id="tab-panel-agents" role="tabpanel"></div>
-          <div id="tab-panel-actions" role="tabpanel" hidden></div>
-          <div id="tab-panel-detections" role="tabpanel" hidden></div>
-          <div id="tab-panel-math" role="tabpanel" hidden></div>
+          <div id="tab-panel-agents" role="tabpanel" aria-labelledby="tab-btn-agents"></div>
+          <div id="tab-panel-actions" role="tabpanel" aria-labelledby="tab-btn-actions" hidden></div>
+          <div id="tab-panel-detections" role="tabpanel" aria-labelledby="tab-btn-detections" hidden></div>
+          <div id="tab-panel-math" role="tabpanel" aria-labelledby="tab-btn-math" hidden></div>
         </div>
       </aside>
     </div>

@@ -7,7 +7,7 @@
  *   4. Action & Resource Allocation Agent: Dijkstra shortest-path rescue routing & explainable plans
  */
 
-import { runGeoreferencingFrame, wgs84ToEnu } from './georeferencing.js';
+import { enuToWgs84, runGeoreferencingFrame, wgs84ToEnu } from './georeferencing.js';
 
 /**
  * Execute the full autonomous 4-agent pipeline for the current mission state.
@@ -128,28 +128,24 @@ export function runMultiAgentPipeline(scenario, options = {}) {
     message: `Generated ${actionPlan.allocations.length} rescue dispatches; top priority: ${actionPlan.priorities[0]?.label || 'Sector Clear'} (score ${actionPlan.priorities[0]?.priorityScore ?? 0}/100).`,
   });
 
+  const uavPose = geoFrame.pose;
+  const uavWgs = enuToWgs84(uavPose.e, uavPose.n, uavPose.u, scenario.origin);
+
   return {
     telemetry: {
-      ...(() => {
-        const wgs = geoFrame.pose;
-        const pos = geoFrame.allDetections[0]?.world_coordinates;
-        void pos;
-        return {
-          lat: Number((scenario.origin.lat + (wgs.n / 111320)).toFixed(6)),
-          lon: Number((scenario.origin.lon + (wgs.e / (111320 * Math.cos((scenario.origin.lat * Math.PI) / 180)))).toFixed(6)),
-          altM: Number((scenario.origin.altM + wgs.u).toFixed(1)),
-          aglM: Number(wgs.aglM.toFixed(1)),
-          pitchDeg: Number((wgs.pitchDeg + wgs.gimbalPitchDeg).toFixed(1)),
-          rollDeg: Number(wgs.rollDeg.toFixed(1)),
-          yawDeg: Number((((wgs.yawDeg % 360) + 360) % 360).toFixed(1)),
-          speedMs: wgs.speedMs,
-          hdop: bundleOptimized ? 0.85 : 2.1,
-          frameIndex,
-          inferenceMs,
-          inferenceEngine: 'TensorRT FP16 (Edge Orin)',
-          enuPose: wgs,
-        };
-      })(),
+      lat: uavWgs.latitude,
+      lon: uavWgs.longitude,
+      altM: Number(uavWgs.altitude.toFixed(1)),
+      aglM: Number(uavPose.aglM.toFixed(1)),
+      pitchDeg: Number((uavPose.pitchDeg + uavPose.gimbalPitchDeg).toFixed(1)),
+      rollDeg: Number(uavPose.rollDeg.toFixed(1)),
+      yawDeg: Number((((uavPose.yawDeg % 360) + 360) % 360).toFixed(1)),
+      speedMs: uavPose.speedMs,
+      hdop: bundleOptimized ? 0.85 : 2.1,
+      frameIndex,
+      inferenceMs,
+      inferenceEngine: 'TensorRT FP16 / ONNX Edge',
+      enuPose: uavPose,
     },
     georefStats: geoFrame.stats,
     detections: assessedDetections,
@@ -446,11 +442,14 @@ function generateActionPlan(scenario, detections, roadAssessment, floodStats) {
 
   for (const target of criticalTargets.slice(0, 4)) {
     const needsBoatOrAir = target.floodDepthM >= 0.85 || target.damageState === 'CRITICAL_STRANDED';
-    const candidate =
-      scenario.resources.find((r) => !usedResources.has(r.id) && (needsBoatOrAir ? r.type !== 'medical' : true)) ||
-      scenario.resources[0];
+    const primaryMatch = scenario.resources.find(
+      (r) => !usedResources.has(r.id) && (needsBoatOrAir ? r.type !== 'medical' : true)
+    );
+    const fallbackMatch = scenario.resources.find((r) => !usedResources.has(r.id)) || scenario.resources[0];
+    const candidate = primaryMatch || fallbackMatch;
 
     if (!candidate) continue;
+    const isSecondarySortie = usedResources.has(candidate.id);
     usedResources.add(candidate.id);
 
     const routeMode = candidate.type === 'boat' ? 'boat' : 'land';
@@ -472,15 +471,16 @@ function generateActionPlan(scenario, detections, roadAssessment, floodStats) {
 
     const etaMin = Math.max(
       1.2,
-      Number(((route.physicalMeters / 1000 / candidate.speedKmh) * 60 + 1.5).toFixed(1))
+      Number(((route.physicalMeters / 1000 / candidate.speedKmh) * 60 + (isSecondarySortie ? 4.5 : 1.5)).toFixed(1))
     );
 
+    const sortiePrefix = isSecondarySortie ? '[Secondary Sortie] ' : '';
     const rationale =
       candidate.type === 'helicopter'
-        ? `Direct aerial extraction selected because flood depth (${target.floodDepthM} m) and blocked road corridors prevent rapid wheeled access.`
+        ? `${sortiePrefix}Direct aerial extraction selected because flood depth (${target.floodDepthM} m) and blocked road corridors prevent rapid wheeled access.`
         : candidate.type === 'boat'
-          ? `Watercraft dispatched along ${route.pathNodes.join(' -> ')} (${route.physicalMeters} m) exploiting flooded channel where land vehicles are blocked.`
-          : `Weighted Dijkstra ground route ${route.pathNodes.join(' -> ')} avoids ${roadAssessment.blockedCount} submerged road segments.`;
+          ? `${sortiePrefix}Watercraft dispatched along ${route.pathNodes.join(' -> ')} (${route.physicalMeters} m) exploiting flooded channel where land vehicles are blocked.`
+          : `${sortiePrefix}Weighted Dijkstra ground route ${route.pathNodes.join(' -> ')} avoids ${roadAssessment.blockedCount} submerged road segments.`;
 
     allocations.push({
       targetId: target.id,
